@@ -99,9 +99,12 @@ jobs:
       - name: Run scalar-versus-Dotprod arithmetic tests
         run: python3 scripts/test-dotprod-arithmetic.py
 
+      - name: Audit Android recursive-search stack budget
+        run: python3 scripts/check-android-stack.py
+
       - name: Build ARM64 NEON baseline (Dotprod disabled)
         env:
-          RUSTFLAGS: "-C target-cpu=generic -C target-feature=+neon,-dotprod"
+          RUSTFLAGS: "-C target-cpu=generic -C target-feature=+neon,-dotprod -C link-arg=-Wl,-z,max-page-size=16384 -C link-arg=-Wl,-z,common-page-size=16384"
         run: |
           set -euo pipefail
           export CC_aarch64_linux_android="$HOME/ndk-wrapper/aarch64-linux-android-clang"
@@ -113,9 +116,9 @@ jobs:
           cp target/android-neon/aarch64-linux-android/release/tcheran \
             dist/tcheran-android-arm64-neon
 
-      - name: Build ARM64 Dotprod (UDOT enabled)
+      - name: Build ARM64 Dotprod (SDOT enabled)
         env:
-          RUSTFLAGS: "-C target-cpu=generic -C target-feature=+neon,+dotprod"
+          RUSTFLAGS: "-C target-cpu=generic -C target-feature=+neon,+dotprod -C link-arg=-Wl,-z,max-page-size=16384 -C link-arg=-Wl,-z,common-page-size=16384"
         run: |
           set -euo pipefail
           export CC_aarch64_linux_android="$HOME/ndk-wrapper/aarch64-linux-android-clang"
