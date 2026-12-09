@@ -266,8 +266,6 @@ pub fn negamax(
 
     ctx.stack.get(plies).double_extensions = ctx.stack.last(plies).map_or(0, |p| p.double_extensions);
 
-    ctx.stack.get(plies + 1).fail_highs = 0;
-
     // Check extension
     let in_check = game.in_check();
     if in_check {
@@ -291,6 +289,8 @@ pub fn negamax(
         if plies == MAX_SEARCH_DEPTH {
             return if in_check { Eval::DRAW } else { eval(ctx.nnue, game) };
         }
+
+        ctx.stack.get(plies + 1).fail_highs = 0;
 
         // Mate distance pruning
         s.clamp_alpha(Eval::mated_in(plies));
