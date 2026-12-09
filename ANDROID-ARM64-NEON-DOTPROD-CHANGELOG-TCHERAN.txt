@@ -1,0 +1,11 @@
+Tcheran Android ARM64 NEON + DotProd — workflow and Android stack fix
+
+1. Added scripts/test-dotprod-arithmetic.py, which the existing workflow referenced but the source archive did not contain. It checks all 65,536 clamped L0 activation pairs, verifies the maximum activation is 127, and compares scalar arithmetic with a signed SDOT model for dpbusd and dpbusdx2.
+2. Added scripts/verify-android-simd.sh, also referenced by the workflow but absent from the source archive. It verifies AArch64 PIE, Android linker64, 16 KiB PT_LOAD alignment, absence of libc++_shared.so, baseline NEON instructions without DotProd, and SDOT in the DotProd build.
+3. Corrected the workflow label from UDOT to SDOT. The actual Rust intrinsic is vdotq_s32, which maps to SDOT.
+4. Added an Android-only 4 MiB stack reservation to each Tcheran search worker using std::thread::Builder::stack_size. Desktop thread stack behavior is unchanged.
+5. Added scripts/check-android-stack.py and a CI step to audit the recursive-search stack budget and ensure the larger NNUE accumulator data remains heap-backed.
+6. Moved the next-ply SearchStack reset below the maximum-ply early return, preventing a one-past-the-end access at the maximum supported search ply.
+7. Added 16 KiB maximum/common page-size linker arguments to both Android builds; the ELF verifier enforces 16 KiB PT_LOAD alignment.
+
+No chess search, move-generation, evaluation, or NNUE network values were changed.
