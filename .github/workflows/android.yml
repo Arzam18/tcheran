@@ -6,7 +6,7 @@ on:
       uci_date:
         description: "Tcheran UCI version/date (YYYYMMDD)"
         required: true
-        default: "20261104"
+        default: "20261202"
         type: string
 
 permissions:
@@ -66,19 +66,38 @@ jobs:
           echo "$HOME/ndk-wrapper" >> "$GITHUB_PATH"
           echo "CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android28-clang" >> "$GITHUB_ENV"
 
-      - name: Download and verify official Tcheran NNUE network
+      - name: Download and verify the source-matched Tcheran NNUE network
         env:
           GH_TOKEN: ${{ github.token }}
+        shell: bash
         run: |
           set -euo pipefail
-          NETWORK_FILE="v25-fbb7eab6.nnue"
-          NETWORK_SHA256="fbb7eab600833c02363f2a6fcbcb0e1cef12389e507395381364d65bd59c430c"
-          NETWORK_DIR="$RUNNER_TEMP/tcheran-network"
-          mkdir -p "$NETWORK_DIR"
-          rm -f "$NETWORK_DIR/$NETWORK_FILE"
 
-          # Prefer GitHub's release API client. Fall back to curl with retries
-          # because the engine build script's silent one-shot curl was fragile.
+          # engine/build.rs is the authority for the network version.
+          NETWORK_FILE="$(python3 - <<'PYNET'
+          import re
+          from pathlib import Path
+          source = Path("engine/build.rs").read_text()
+          match = re.search(r'^const NETWORK_FILE: &str = "([^"]+)";', source, re.M)
+          if not match:
+              raise SystemExit("Could not read NETWORK_FILE from engine/build.rs")
+          print(match.group(1))
+          PYNET
+          )"
+
+          NETWORK_NAME="${NETWORK_FILE%.nnue}"
+          NETWORK_SHA_PREFIX="${NETWORK_NAME##*-}"
+          if [[ ! "$NETWORK_SHA_PREFIX" =~ ^[0-9a-fA-F]{8}$ ]]; then
+            echo "::error::Unexpected network filename/hash format: $NETWORK_FILE"
+            exit 1
+          fi
+
+          # sizeof(RawNetwork) for the checked-in v26 architecture.
+          EXPECTED_NETWORK_BYTES=37187136
+          NETWORK_DIR="$RUNNER_TEMP/tcheran-network"
+          mkdir -p "$NETWORK_DIR" data
+          rm -f "$NETWORK_DIR/$NETWORK_FILE" "data/$NETWORK_FILE"
+
           if ! gh release download networks \
               --repo tcheran-chess/tcheran-networks \
               --pattern "$NETWORK_FILE" \
@@ -91,10 +110,31 @@ jobs:
               "https://github.com/tcheran-chess/tcheran-networks/releases/download/networks/$NETWORK_FILE"
           fi
 
-          test -s "$NETWORK_DIR/$NETWORK_FILE"
-          echo "$NETWORK_SHA256  $NETWORK_DIR/$NETWORK_FILE" | sha256sum --check --strict
-          echo "Tcheran network bytes: $(wc -c < "$NETWORK_DIR/$NETWORK_FILE")"
-          echo "EVALFILE=$NETWORK_DIR/$NETWORK_FILE" >> "$GITHUB_ENV"
+          NETWORK_PATH="$NETWORK_DIR/$NETWORK_FILE"
+          test -s "$NETWORK_PATH"
+          ACTUAL_NETWORK_BYTES="$(wc -c < "$NETWORK_PATH" | tr -d '[:space:]')"
+          ACTUAL_NETWORK_SHA256="$(sha256sum "$NETWORK_PATH" | awk '{print $1}')"
+          ACTUAL_NETWORK_PREFIX="${ACTUAL_NETWORK_SHA256:0:8}"
+
+          echo "Network required by engine/build.rs: $NETWORK_FILE"
+          echo "Network size: $ACTUAL_NETWORK_BYTES bytes"
+          echo "Network SHA-256: $ACTUAL_NETWORK_SHA256"
+
+          if [[ "$ACTUAL_NETWORK_BYTES" != "$EXPECTED_NETWORK_BYTES" ]]; then
+            echo "::error::Wrong NNUE size: expected $EXPECTED_NETWORK_BYTES bytes for this RawNetwork architecture, got $ACTUAL_NETWORK_BYTES. Refusing to build with a mismatched network."
+            exit 1
+          fi
+
+          if [[ "${ACTUAL_NETWORK_PREFIX,,}" != "${NETWORK_SHA_PREFIX,,}" ]]; then
+            echo "::error::NNUE SHA-256 prefix does not match the hash embedded in $NETWORK_FILE"
+            exit 1
+          fi
+
+          # Use the source's default data/NETWORK_FILE path.
+          # Do not set EVALFILE: that previously overrode the v26 network.
+          install -m 0644 "$NETWORK_PATH" "data/$NETWORK_FILE"
+          test "$(stat -c '%s' "data/$NETWORK_FILE")" = "$EXPECTED_NETWORK_BYTES"
+          echo "Using source-matched network: data/$NETWORK_FILE"
 
       - name: Run scalar-versus-Dotprod arithmetic tests
         run: python3 scripts/test-dotprod-arithmetic.py
