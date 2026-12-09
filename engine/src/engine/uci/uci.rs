@@ -40,6 +40,13 @@ use crate::{
     },
 };
 
+// Android's default pthread stack can be too small for the engine's recursive
+// search. The fixed-capacity move picker, PV, and move-list buffers account for roughly
+// 1.2 MiB across the maximum 255 search plies; reserve 4 MiB per search worker
+// to leave room for compiler-generated frames and nested helper calls.
+#[cfg(target_os = "android")]
+const ANDROID_SEARCH_THREAD_STACK_SIZE: usize = 4 * 1024 * 1024;
+
 pub struct Threads {
     threads: Vec<Thread>,
     thread_control: StopControl,
@@ -111,8 +118,12 @@ impl Thread {
     pub fn new(id: usize) -> Self {
         let (tx, rx) = sync_channel(0);
 
-        let handle = thread::spawn({
-            move || {
+        let builder = thread::Builder::new().name(format!("tcheran-search-{id}"));
+        #[cfg(target_os = "android")]
+        let builder = builder.stack_size(ANDROID_SEARCH_THREAD_STACK_SIZE);
+
+        let handle = builder
+            .spawn(move || {
                 if std::panic::catch_unwind(move || {
                     worker_thread_loop(&rx, id);
                 })
@@ -120,8 +131,8 @@ impl Thread {
                 {
                     std::process::exit(-1);
                 }
-            }
-        });
+            })
+            .expect("Unable to spawn Tcheran search worker thread");
 
         Self { handle, tx }
     }
